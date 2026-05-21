@@ -37,7 +37,8 @@ from typing import List, Optional, Tuple
 from core.data_structures import Machine, Job, AMR
 from core.config import global_variable, _peek_next_stage
 from core.path_utils import path_length as _path_length  # 인프라(수정 불필요)
-
+import heapq
+import math
 
 # ════════════════════════════════════════════════════════════════
 #  과업 ①  AMR 이동 경로 — Dijkstra 알고리즘 적용
@@ -68,7 +69,108 @@ def path(a: Tuple[float, float], b: Tuple[float, float]) -> List[Tuple[float, fl
 
     """
     # ════════════ 학생 구현 영역 시작 ════════════
-    return [a, b]
+  X_MIN, X_MAX = 0, 60 #격자를 1m간격으로 나눔
+    Y_MIN, Y_MAX = 0, 20
+
+    # ── 2. 시작/끝 좌표 스냅 ─────────────────────
+    start = (round(a[0]), round(a[1])) #시작좌표를 꺼내오는 것
+    goal  = (round(b[0]), round(b[1])) #rornd는 반올림 함수, 시작점과 끝점을 가장 가까운 격자점으로 스냅(정수 좌표로 변환)
+
+    # ── 3. 장애물 수집 ──────────────────────────
+    # 설비 크기 3m x 2m 기반으로 MARGIN 계산
+    MARGIN_X = 1.5  # x방향 설비 절반
+    MARGIN_Y = 1.0  # y방향 설비 절반 설비크기 
+
+    obstacles = set()
+    for stage, machines in global_variable.MACHINES.items():
+        for m in machines:
+            cx, cy = m.xy
+            x_min = int(cx - m.port_offset - MARGIN_X) #금지구역의 맨 왼쪽 끝
+            x_max = int(cx + m.port_offset + MARGIN_X) #금지구역의 맨 오른쪽 끝
+            y_min = int(cy - MARGIN_Y)
+            y_max = int(cy + MARGIN_Y)
+            for gx in range(x_min, x_max + 1):
+                for gy in range(y_min, y_max + 1):
+                    obstacles.add((gx, gy))
+
+    # 시작/끝점 주변 장애물 해제
+    for dx in range(-1, 2):
+        for dy in range(-1, 2):
+            obstacles.discard((start[0]+dx, start[1]+dy))
+            obstacles.discard((goal[0]+dx,  goal[1]+dy)) #시작점과 주변 장애물을 해제해줌
+
+    # ── 4. 다익스트라 ────────────────────────────
+    DIRS = [(1,0), (-1,0), (0,1), (0,-1)]  # 4방향 직선이동
+
+    dist_map = {start: 0.0} #시작점에서 각 점까지의 거리 시작점은 0
+    prev_map = {} #이전 흔적
+    pq = [(0.0, start)] #거리가 짧은 곳부터 탐색
+    visited = set()
+
+    while pq: #대기열이 빌때까지 탐색하기
+        cost, cur = heapq.heappop(pq) #가장 비용이 낮은 노드를 꺼냄
+
+        if cur in visited:
+            continue
+        visited.add(cur) #이미 방문한 노드는 다시 방문하지 않음
+
+        if cur == goal:
+            break
+
+        for dx, dy in DIRS:
+            nx, ny = cur[0]+dx, cur[1]+dy
+            nxt = (nx, ny)
+
+            # 범위 체크
+            if not (X_MIN <= nx <= X_MAX and Y_MIN <= ny <= Y_MAX):
+                continue
+            # 장애물 체크
+            if nxt in obstacles:
+                continue
+
+            new_cost = cost + math.hypot(dx, dy)  # 직선=1.0 #지금내가온거리에서1칸씩앞으로
+
+            if new_cost < dist_map.get(nxt, float("inf")):
+                dist_map[nxt] = new_cost #더 짧은 경로 발견하면 갱신
+                prev_map[nxt] = cur #현재위치를거쳐서가야하는걸기록
+                heapq.heappush(pq, (new_cost, nxt)) #길이짧을수록우선순위배치
+
+    # ── 5. 경로 못 찾으면 직선 반환 ─────────────
+    if goal not in dist_map:
+        return [a, b]
+
+    # ── 6. 경로 역추적 ───────────────────────────
+    grid_path = [] #격자좌표 리스트에저장
+    cur = goal
+    while cur != start:
+        grid_path.append(cur)
+        cur = prev_map[cur]
+    grid_path.append(start)
+    grid_path.reverse()
+
+    # ── 7. 직선 구간 압축 ────────────────────────
+    compressed = [] #꺾이는
+    for p in grid_path:
+        if len(compressed) < 2:
+            compressed.append(p)
+        else:
+            dir1 = (compressed[-1][0]-compressed[-2][0],
+                    compressed[-1][1]-compressed[-2][1])
+            dir2 = (p[0]-compressed[-1][0],
+                    p[1]-compressed[-1][1])
+            if dir1 == dir2:
+                compressed[-1] = p  # 같은 방향이면 중간점 교체
+            else:
+                compressed.append(p)
+
+    # ── 8. 시작/끝을 원래 좌표로 교체 ──────────────
+    result = [a]
+    for p in compressed[1:-1]:
+        result.append((float(p[0]), float(p[1])))
+    result.append(b)
+
+    return result
+  
     # ════════════ 학생 구현 영역 끝   ════════════
 
 
