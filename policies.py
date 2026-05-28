@@ -37,9 +37,6 @@ from typing import List, Optional, Tuple
 from core.data_structures import Machine, Job, AMR
 from core.config import global_variable, _peek_next_stage
 from core.path_utils import path_length as _path_length  # 인프라(수정 불필요)
-import heapq
-import math
-from typing import Tuple, List
 
 
 # ════════════════════════════════════════════════════════════════
@@ -71,164 +68,138 @@ def path(a: Tuple[float, float], b: Tuple[float, float]) -> List[Tuple[float, fl
 
     """
     # ════════════ 학생 구현 영역 시작 ════════════
-    """
-    a → b 까지 설비를 우회하는 waypoint 리스트를 반환.
-    반환 형식: [a, w1, w2, ..., b]
-    """
+    import heapq
+    import math
 
-    # 전체 레이아웃 크기
-    X_MIN, X_MAX = 0, 60
-    Y_MIN, Y_MAX = 0, 20
+    a = (float(a[0]), float(a[1]))
+    b = (float(b[0]), float(b[1]))
+    if math.hypot(a[0] - b[0], a[1] - b[1]) <= 1e-9:
+        return [a]
 
-    # 좌표를 격자 좌표로 변환
-    start = (round(a[0]), round(a[1]))
-    goal = (round(b[0]), round(b[1]))
-
-    # -----------------------------
-    # 1. 설비가 차지하는 칸을 장애물로 만들기
-    # -----------------------------
-    obstacles = set()
-
-    for stage in global_variable.MACHINES:
-        for machine in global_variable.MACHINES[stage]:
-
-            # Machine 객체의 좌표 속성 이름이 코드마다 다를 수 있으므로
-            # 가능한 경우를 여러 개 처리
-            if hasattr(machine, "x") and hasattr(machine, "y"):
-                mx, my = machine.x, machine.y
-            elif hasattr(machine, "pos"):
-                mx, my = machine.pos
-            elif hasattr(machine, "position"):
-                mx, my = machine.position
-            else:
-                # 좌표를 못 찾으면 일단 건너뜀
-                continue
-
-            mx = round(mx)
-            my = round(my)
-
-            # 설비 크기: 3m x 2m
-            # 중심이 (mx, my)라고 보고 주변 칸을 막음
-            # 약간 넉넉하게 y 방향도 my-1 ~ my+1까지 막아서
-            # AMR이 설비를 스치며 통과하는 문제를 줄임
-            for x in range(mx - 1, mx + 2):
-                for y in range(my - 1, my + 2):
-                    obstacles.add((x, y))
-
-    # 시작점과 도착점은 포트 좌표일 수 있으므로 장애물에서 제외
-    obstacles.discard(start)
-    obstacles.discard(goal)
-
-    # -----------------------------
-    # 2. 격자 내부인지, 이동 가능한 칸인지 확인
-    # -----------------------------
-    def is_valid(node):
-        x, y = node
-        if x < X_MIN or x > X_MAX:
-            return False
-        if y < Y_MIN or y > Y_MAX:
-            return False
-        if node in obstacles:
-            return False
-        return True
-
-    # 상하좌우 이동
-    directions = [
-        (1, 0),
-        (-1, 0),
-        (0, 1),
-        (0, -1)
-    ]
-
-    # -----------------------------
-    # 3. Dijkstra 알고리즘
-    # -----------------------------
-    INF = float("inf")
-
-    dist_table = {}
-    prev = {}
-
-    dist_table[start] = 0
-
-    heap = []
-    heapq.heappush(heap, (0, start))
-
-    visited = set()
-
-    while heap:
-        current_dist, current = heapq.heappop(heap)
-
-        if current in visited:
-            continue
-
-        visited.add(current)
-
-        if current == goal:
-            break
-
-        for dx, dy in directions:
-            nxt = (current[0] + dx, current[1] + dy)
-
-            if not is_valid(nxt):
-                continue
-
-            new_dist = current_dist + 1
-
-            if new_dist < dist_table.get(nxt, INF):
-                dist_table[nxt] = new_dist
-                prev[nxt] = current
-                heapq.heappush(heap, (new_dist, nxt))
-
-    # -----------------------------
-    # 4. 경로 복원
-    # -----------------------------
-    if goal not in dist_table:
-        # 경로를 못 찾은 경우 시뮬레이션이 멈추지 않도록 직선 경로 반환
-        # 하지만 정상이라면 여기로 오면 안 됨
+    pad, eps = 0.25, 1e-9
+    rs = tuple(
+        (float(m.xy[0]) - float(getattr(m, "port_offset", 2)), float(m.xy[1]) - 1.0,
+         float(m.xy[0]) + float(getattr(m, "port_offset", 2)), float(m.xy[1]) + 1.0)
+        for machines in getattr(global_variable, "MACHINES", {}).values()
+        for m in machines
+    )
+    if not rs:
         return [a, b]
 
-    grid_path = []
-    cur = goal
+    def hit(p, q, r):
+        x, y = p
+        xmin, ymin, xmax, ymax = r
+        if xmin + eps < x < xmax - eps and ymin + eps < y < ymax - eps:
+            return True
+        x, y = q
+        if xmin + eps < x < xmax - eps and ymin + eps < y < ymax - eps:
+            return True
 
-    while cur != start:
-        grid_path.append(cur)
-        cur = prev[cur]
-
-    grid_path.append(start)
-    grid_path.reverse()
-
-    # -----------------------------
-    # 5. 불필요한 중간점 줄이기
-    #    같은 방향으로 계속 가는 점들은 제거해서
-    #    waypoint가 너무 길어지는 것을 방지
-    # -----------------------------
-    compressed = []
-
-    for p in grid_path:
-        if len(compressed) < 2:
-            compressed.append(p)
-        else:
-            p1 = compressed[-2]
-            p2 = compressed[-1]
-            p3 = p
-
-            dir1 = (p2[0] - p1[0], p2[1] - p1[1])
-            dir2 = (p3[0] - p2[0], p3[1] - p2[1])
-
-            if dir1 == dir2:
-                compressed[-1] = p3
+        lo, hi = 0.0, 1.0
+        for p0, d, low, high in ((p[0], q[0] - p[0], xmin, xmax), (p[1], q[1] - p[1], ymin, ymax)):
+            if abs(d) <= eps:
+                if not (low + eps < p0 < high - eps):
+                    return False
             else:
-                compressed.append(p3)
+                t1, t2 = (low - p0) / d, (high - p0) / d
+                lo, hi = max(lo, min(t1, t2)), min(hi, max(t1, t2))
+        return lo < hi - eps
 
-    # 시작과 끝은 입력 좌표 그대로 유지해야 함
-    result = [a]
+    def clear(p, q):
+        return all(not hit(p, q, r) for r in rs)
 
-    for p in compressed[1:-1]:
-        result.append((float(p[0]), float(p[1])))
+    def add(nodes, seen, p):
+        p = (round(float(p[0]), 6), round(float(p[1]), 6))
+        if p not in seen:
+            seen.add(p)
+            nodes.append(p)
 
-    result.append(b)
+    def build_graph():
+        if not hasattr(path, "_graph_cache"):
+            path._graph_cache = {}
+        if rs in path._graph_cache:
+            return path._graph_cache[rs]
 
-    return result
+        nodes, seen = [], set()
+        xs, ys = {0.5, 59.5}, {0.5, 19.5}
+        for xmin, ymin, xmax, ymax in rs:
+            mid_x, mid_y = (xmin + xmax) / 2.0, (ymin + ymax) / 2.0
+            for p in (
+                (xmin, mid_y), (xmax, mid_y), (xmin - pad, mid_y), (xmax + pad, mid_y),
+                (xmin - pad, ymin - pad), (xmin - pad, ymax + pad),
+                (xmax + pad, ymin - pad), (xmax + pad, ymax + pad),
+                (mid_x, ymin - pad), (mid_x, ymax + pad),
+            ):
+                add(nodes, seen, p)
+                xs.add(round(p[0], 6))
+                ys.add(round(p[1], 6))
+
+        for x in tuple(xs):
+            add(nodes, seen, (x, 0.5))
+            add(nodes, seen, (x, 19.5))
+        for y in tuple(ys):
+            add(nodes, seen, (0.5, y))
+            add(nodes, seen, (59.5, y))
+
+        edges = [[] for _ in nodes]
+        for i in range(len(nodes)):
+            for j in range(i + 1, len(nodes)):
+                if clear(nodes[i], nodes[j]):
+                    w = math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1])
+                    edges[i].append((j, w))
+                    edges[j].append((i, w))
+        path._graph_cache[rs] = (nodes, edges)
+        return nodes, edges
+
+    def attach(p, nodes, edges):
+        idx = len(nodes)
+        nodes.append(p)
+        edges.append([])
+        for j, q in enumerate(nodes[:-1]):
+            if clear(p, q):
+                w = math.hypot(p[0] - q[0], p[1] - q[1])
+                edges[idx].append((j, w))
+                edges[j].append((idx, w))
+        return idx
+
+    nodes, edges = build_graph()
+    nodes = list(nodes)
+    edges = [list(adj) for adj in edges]
+    start, goal = attach(a, nodes, edges), attach(b, nodes, edges)
+    dist_map, prev, pq, done = {start: 0.0}, {}, [(0.0, start)], set()
+
+    while pq:
+        cur_dist, u = heapq.heappop(pq)
+        if u in done:
+            continue
+        done.add(u)
+        if u == goal:
+            break
+        for v, w in edges[u]:
+            nd = cur_dist + w
+            if nd + eps < dist_map.get(v, float("inf")):
+                dist_map[v], prev[v] = nd, u
+                heapq.heappush(pq, (nd, v))
+
+    if goal not in dist_map:
+        return [a, b]
+
+    order = [goal]
+    while order[-1] != start:
+        order.append(prev[order[-1]])
+    pts = [nodes[i] for i in reversed(order)]
+
+    route, i = [pts[0]], 0
+    while i < len(pts) - 1:
+        j = len(pts) - 1
+        while j > i + 1 and not clear(pts[i], pts[j]):
+            j -= 1
+        route.append(pts[j])
+        i = j
+    if route:
+        route[0] = a
+        route[-1] = b
+    return route
     # ════════════ 학생 구현 영역 끝   ════════════
 
 
@@ -246,6 +217,7 @@ def dist(a: Tuple[float, float], b: Tuple[float, float]) -> float:
 # ════════════════════════════════════════════════════════════════
 #  과업 ②-1  다음 단계 설비 선택
 # ════════════════════════════════════════════════════════════════
+# R P I F K D
 
 def select_next_machine(stage: str, candidates: List[Machine]) -> Machine:
     """
@@ -371,7 +343,6 @@ def select_amr(
         if eta < best_eta:
             best, best_eta = a, eta
     return best
-
 
 
 """
